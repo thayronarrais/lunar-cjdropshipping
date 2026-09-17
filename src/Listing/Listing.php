@@ -28,6 +28,7 @@ final readonly class Listing
         public ?int $collectionId,
         public array $variants,
         public array $channelIds = [],
+        public ?string $description = null,
     ) {}
 
     /**
@@ -51,6 +52,7 @@ final readonly class Listing
             filled($data['collection_id'] ?? null) ? (int) $data['collection_id'] : null,
             array_values(array_map(ListingVariant::fromArray(...), array_filter($variants, is_array(...)))),
             array_values(array_unique(array_map('intval', $channelIds))),
+            is_string($data['description'] ?? null) ? $data['description'] : null,
         );
     }
 
@@ -72,6 +74,7 @@ final readonly class Listing
             'collection_id' => $this->collectionId,
             'channel_ids' => $this->channelIds,
             'variants' => array_map(fn (ListingVariant $variant): array => $variant->toArray(), $this->variants),
+            ...($this->description !== null ? ['description' => $this->description] : []),
         ];
     }
 

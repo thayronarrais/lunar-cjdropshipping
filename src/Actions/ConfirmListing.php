@@ -14,12 +14,14 @@ use Thayron\LunarCjDropshipping\Listing\Listing;
 use Thayron\LunarCjDropshipping\Models\Candidate;
 use Thayron\LunarCjDropshipping\Pricing\ListingPriceCalculator;
 use Thayron\LunarCjDropshipping\Pricing\VatResolver;
+use Thayron\LunarCjDropshipping\Support\ListingMarkets;
 
 final class ConfirmListing
 {
     public function __construct(
         private readonly ListingPriceCalculator $prices,
         private readonly VatResolver $vat,
+        private readonly ListingMarkets $markets,
     ) {}
 
     /**
@@ -64,6 +66,8 @@ final class ConfirmListing
             throw ListingException::because('sites_invalid');
         }
 
+        $this->markets->validate($listing);
+
         $selected = $listing->selectedVariants();
 
         if ($selected === []) {
@@ -75,7 +79,7 @@ final class ConfirmListing
         $decimals = (int) $currency->decimal_places;
 
         foreach ($selected as $variant) {
-            if ($variant->price === null || ! is_numeric($variant->price) || bccomp($variant->price, '0', 2) <= 0) {
+            if (! $this->isAmount($variant->price) || bccomp($variant->price, '0', 2) <= 0) {
                 throw ListingException::because('price_required');
             }
 
@@ -83,11 +87,11 @@ final class ConfirmListing
                 throw ListingException::because('price_precision', ['decimals' => (string) $decimals]);
             }
 
-            if ($variant->shippingCostUsd === null) {
+            if (! $this->isAmount($variant->shippingCostUsd)) {
                 throw ListingException::because('shipping_missing', ['sku' => $variant->vid]);
             }
 
-            if ($variant->costUsd === null) {
+            if (! $this->isAmount($variant->costUsd)) {
                 throw ListingException::because('cost_missing', ['sku' => $variant->vid]);
             }
 
@@ -108,6 +112,11 @@ final class ConfirmListing
         ])->save();
 
         ImportProductJob::dispatch($candidate);
+    }
+
+    private function isAmount(?string $amount): bool
+    {
+        return $amount !== null && preg_match('/\A[0-9]+(?:\.[0-9]+)?\z/', $amount) === 1;
     }
 
     private function exceedsDecimalPlaces(string $price, int $decimals): bool

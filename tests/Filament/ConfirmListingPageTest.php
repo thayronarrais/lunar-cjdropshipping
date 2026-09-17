@@ -14,6 +14,8 @@ use Lunar\Admin\Models\Staff;
 use Lunar\Models\Channel;
 use Lunar\Models\Country;
 use Lunar\Models\Currency;
+use Mockery;
+use Thayron\CjDropshipping\Http\Sleeper;
 use Thayron\LunarCjDropshipping\Enums\CandidateSource;
 use Thayron\LunarCjDropshipping\Enums\CandidateStatus;
 use Thayron\LunarCjDropshipping\Filament\Resources\CandidateResource;
@@ -110,6 +112,83 @@ final class ConfirmListingPageTest extends FilamentTestCase
             ->assertNotified(__('lunar-cjdropshipping::admin.listing.prices_cleared'));
     }
 
+    public function test_saves_an_incomplete_draft_and_restores_it_without_importing_or_reusing_freight(): void
+    {
+        Queue::fake();
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()]);
+        $this->cj->success([['logisticName' => 'CJPacket Ordinary', 'logisticPrice' => '5.43', 'logisticAging' => '7-12']])
+            ->success([['logisticName' => 'CJPacket Ordinary', 'logisticPrice' => '2.10', 'logisticAging' => '7-12']]);
+
+        $page->fillForm(['name' => 'Draft case', 'description' => 'Reviewed case description.', 'currency_code' => 'GBP', 'ship_to_country' => 'GB'])
+            ->call('quoteShipping')
+            ->set('variants.1.selected', false)
+            ->call('saveDraft')
+            ->assertHasNoErrors();
+
+        $candidate = $this->candidate->fresh();
+        $this->assertSame(CandidateStatus::Pending, $candidate->status);
+        $this->assertSame('Draft case', $candidate->listing['name']);
+        $this->assertSame('Reviewed case description.', $candidate->listing['description']);
+        $this->assertNull($candidate->listing['variants'][0]['price']);
+        $this->assertSame('5.43', $candidate->listing['variants'][0]['shipping_cost_usd']);
+        $this->assertFalse($candidate->listing['variants'][1]['selected']);
+        $this->assertCount(4, $this->cj->requests());
+        Queue::assertNothingPushed();
+
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        Livewire::test(ConfirmListing::class, ['record' => $candidate->getRouteKey()])
+            ->assertFormSet(['name' => 'Draft case', 'description' => 'Reviewed case description.', 'currency_code' => 'GBP', 'ship_to_country' => 'GB', 'shipping_method' => null])
+            ->assertSet('variants.1.selected', false)
+            ->assertSet('variants.0.methods', []);
+
+        $page->fillForm(['name' => 'Revised draft'])->call('saveDraft');
+
+        $this->assertSame('Revised draft', $this->candidate->fresh()->listing['name']);
+    }
+
+    public function test_draft_save_refuses_to_overwrite_changes_from_another_page(): void
+    {
+        Queue::fake();
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()]);
+        $this->candidate->forceFill(['listing' => ['name' => 'Another page draft']])->save();
+
+        $page->fillForm(['name' => 'Old page draft'])->call('saveDraft')
+            ->assertNotified(__('lunar-cjdropshipping::admin.listing.draft_conflict'));
+
+        $this->assertSame(['name' => 'Another page draft'], $this->candidate->fresh()->listing);
+        $this->assertSame(CandidateStatus::Pending, $this->candidate->fresh()->status);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_draft_save_refuses_a_candidate_approved_after_the_page_was_opened(): void
+    {
+        Queue::fake();
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()]);
+        $this->candidate->forceFill(['status' => CandidateStatus::Approved])->save();
+
+        $page->call('saveDraft')->assertNotified(__('lunar-cjdropshipping::admin.listing.errors.not_confirmable'));
+
+        $this->assertNull($this->candidate->fresh()->listing);
+        $this->assertSame(CandidateStatus::Approved, $this->candidate->fresh()->status);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_draft_save_rechecks_permission_when_the_action_is_called(): void
+    {
+        Queue::fake();
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()]);
+        $this->actingAs(Staff::factory()->create(['admin' => false]), 'staff');
+
+        $page->call('saveDraft')->assertForbidden();
+
+        $this->assertNull($this->candidate->fresh()->listing);
+        Queue::assertNothingPushed();
+    }
+
     public function test_bulk_adjusts_selected_prices(): void
     {
         $this->cj->fixture('product-detail')->fixture('stock-by-pid');
@@ -156,6 +235,98 @@ final class ConfirmListingPageTest extends FilamentTestCase
             ->assertSee(__('lunar-cjdropshipping::admin.listing.unavailable'));
 
         $this->assertSame(CandidateStatus::Unavailable, $this->candidate->fresh()->status);
+    }
+
+    public function test_no_common_shipping_warns_without_approving_or_importing_the_product(): void
+    {
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()])
+            ->fillForm(['ship_from_country' => 'CN', 'ship_to_country' => 'GB', 'currency_code' => 'GBP'])
+            ->set('variants.0.price', '24.99')->set('data.shipping_method', 'Previous method');
+        $this->cj->success([['logisticName' => 'Route A', 'logisticPrice' => '5.43']])
+            ->success([['logisticName' => 'Route B', 'logisticPrice' => '2.10']]);
+
+        $page->call('quoteShipping')->assertFormSet(['shipping_method' => null])
+            ->assertSet('variants.0.price', '24.99')
+            ->assertSee(__('lunar-cjdropshipping::admin.listing.no_common_shipping'))
+            ->assertNotified(__('lunar-cjdropshipping::admin.listing.no_common_shipping'));
+
+        $this->assertSame(CandidateStatus::Pending, $this->candidate->fresh()->status);
+        $this->assertNull($this->candidate->fresh()->listing);
+        Queue::assertNotPushed(ImportProductJob::class);
+    }
+
+    public function test_failed_quote_removes_old_shipping_and_keeps_a_notice_until_a_successful_quote(): void
+    {
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()])
+            ->fillForm(['ship_from_country' => 'CN', 'ship_to_country' => 'GB', 'currency_code' => 'GBP'])
+            ->set('variants.0.price', '24.99')->set('data.shipping_method', 'Old route')
+            ->set('variants.0.methods', ['Old route' => ['price_usd' => '1.00', 'aging' => '1-2']]);
+        $this->cj->error(1600000, 'Provider fixture failure');
+
+        $page->call('quoteShipping')->assertFormSet(['shipping_method' => null])
+            ->assertSet('variants.0.methods', [])->assertSet('variants.0.price', '24.99')
+            ->assertSee(__('lunar-cjdropshipping::admin.listing.quote_not_completed'));
+        $this->cj->success([['logisticName' => 'Route A', 'logisticPrice' => '5.43']])
+            ->success([['logisticName' => 'Route A', 'logisticPrice' => '6.25']]);
+
+        $page->call('quoteShipping')->assertSet('shippingQuoteNotice', null)
+            ->assertFormSet(['shipping_method' => 'Route A'])
+            ->assertDontSee(__('lunar-cjdropshipping::admin.listing.quote_not_completed'));
+        $this->assertSame(CandidateStatus::Pending, $this->candidate->fresh()->status);
+        Queue::assertNotPushed(ImportProductJob::class);
+    }
+
+    public function test_quota_notice_remains_visible_and_clears_when_the_destination_changes(): void
+    {
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()])
+            ->fillForm(['ship_from_country' => 'CN', 'ship_to_country' => 'GB', 'currency_code' => 'GBP']);
+        $this->cj->error(1600201, 'Quota fixture');
+
+        $page->call('quoteShipping')->assertSee('The CJ daily quota is used up.')
+            ->assertFormSet(['shipping_method' => null])
+            ->set('data.ship_to_country', 'CN')->assertSet('shippingQuoteNotice', null);
+
+        $this->assertSame(CandidateStatus::Pending, $this->candidate->fresh()->status);
+        Queue::assertNotPushed(ImportProductJob::class);
+    }
+
+    public function test_persistent_rate_limit_has_a_specific_notice_and_does_not_import(): void
+    {
+        config(['cjdropshipping.max_retries' => 0]);
+        $sleeper = Mockery::mock(Sleeper::class);
+        $sleeper->shouldReceive('sleep')->once()->with(2000);
+        $this->app->instance(Sleeper::class, $sleeper);
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()])
+            ->fillForm(['ship_from_country' => 'CN', 'ship_to_country' => 'GB', 'currency_code' => 'GBP']);
+        $this->cj->error(1600200, 'QPS limit')->error(1600200, 'QPS limit');
+
+        $page->call('quoteShipping')
+            ->assertSee(__('lunar-cjdropshipping::admin.listing.quote_rate_limited'))
+            ->assertFormSet(['shipping_method' => null])
+            ->assertSet('variants.0.methods', []);
+        $this->assertSame(CandidateStatus::Pending, $this->candidate->fresh()->status);
+        Queue::assertNotPushed(ImportProductJob::class);
+    }
+
+    public function test_only_selected_variants_are_quoted(): void
+    {
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+        $page = Livewire::test(ConfirmListing::class, ['record' => $this->candidate->getRouteKey()])
+            ->fillForm(['ship_from_country' => 'CN', 'ship_to_country' => 'GB', 'currency_code' => 'GBP'])
+            ->set('variants.1.selected', false);
+        $this->cj->success([['logisticName' => 'Route A', 'logisticPrice' => '5.43']]);
+
+        $page->call('quoteShipping')->assertFormSet(['shipping_method' => 'Route A'])
+            ->assertSet('variants.0.methods.Route A.price_usd', '5.43')
+            ->assertSet('variants.1.methods', []);
+
+        $this->assertSame(['vid' => 'v-1', 'quantity' => 1], $this->cj->jsonAt(2)['products'][0]);
+        $this->assertCount(3, $this->cj->requests());
+        Queue::assertNotPushed(ImportProductJob::class);
     }
 
     public function test_shipping_method_options_are_limited_to_methods_common_to_selected_variants(): void

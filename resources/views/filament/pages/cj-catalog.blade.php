@@ -38,7 +38,7 @@
                         @elseif ($status !== null)
                             <x-filament::badge color="gray">{{ __('lunar-cjdropshipping::admin.catalog.in_list') }}</x-filament::badge>
                         @else
-                            <x-filament::button size="sm" icon="heroicon-o-plus" wire:click="addToList(@js($product->id))">
+                            <x-filament::button size="sm" icon="heroicon-o-plus" :wire:click="'addToList('.\Illuminate\Support\Js::from($product->id).')'">
                                 {{ __('lunar-cjdropshipping::admin.catalog.add') }}
                             </x-filament::button>
                         @endif

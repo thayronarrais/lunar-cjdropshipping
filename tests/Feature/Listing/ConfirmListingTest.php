@@ -64,6 +64,16 @@ final class ConfirmListingTest extends TestCase
         Queue::assertPushed(ImportProductJob::class, fn (ImportProductJob $job): bool => $job->candidate->is($candidate));
     }
 
+    public function test_reviewed_description_round_trips_and_old_listings_remain_compatible(): void
+    {
+        $legacy = $this->listing()->toArray();
+        $this->assertNull(Listing::fromArray($legacy)->description);
+
+        $reviewed = Listing::fromArray([...$legacy, 'description' => "Reviewed description.\nOne item included."]);
+        $this->assertSame("Reviewed description.\nOne item included.", Listing::fromArray($reviewed->toArray())->description);
+        $this->assertSame('', Listing::fromArray([...$legacy, 'description' => ''])->description);
+    }
+
     /**
      * @return array<string, array{array<string, mixed>, string}>
      */
@@ -79,6 +89,11 @@ final class ConfirmListingTest extends TestCase
             'unknown product type' => [['product_type_id' => 999999], 'product_type_required'],
             'nothing selected' => [['variants' => [['vid' => 'v-1', 'selected' => false, 'cost_usd' => '3.47', 'shipping_cost_usd' => '5.43', 'price' => '14.99']]], 'no_variants'],
             'zero price' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '3.47', 'shipping_cost_usd' => '5.43', 'price' => '0']]], 'price_required'],
+            'exponential price' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '3.47', 'shipping_cost_usd' => '5.43', 'price' => '1e2']]], 'price_required'],
+            'negative shipping' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '3.47', 'shipping_cost_usd' => '-5.43', 'price' => '14.99']]], 'shipping_missing'],
+            'invalid shipping' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '3.47', 'shipping_cost_usd' => 'unknown', 'price' => '14.99']]], 'shipping_missing'],
+            'negative cost' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '-3.47', 'shipping_cost_usd' => '5.43', 'price' => '14.99']]], 'cost_missing'],
+            'invalid cost' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => 'unknown', 'shipping_cost_usd' => '5.43', 'price' => '14.99']]], 'cost_missing'],
             'no shipping' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '3.47', 'shipping_cost_usd' => null, 'price' => '14.99']]], 'shipping_missing'],
             'no cost' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => null, 'shipping_cost_usd' => '5.43', 'price' => '14.99']]], 'cost_missing'],
             'negative margin' => [['variants' => [['vid' => 'v-1', 'selected' => true, 'cost_usd' => '3.47', 'shipping_cost_usd' => '5.43', 'price' => '5.00']]], 'negative_margin'],

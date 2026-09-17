@@ -8,16 +8,20 @@ use Illuminate\Support\Facades\Cache;
 use Thayron\CjDropshipping\CjClient;
 use Thayron\CjDropshipping\Criteria\FreightQuery;
 use Thayron\CjDropshipping\Data\FreightOption;
+use Thayron\CjDropshipping\Exceptions\RateLimitException;
+use Thayron\CjDropshipping\Http\NativeSleeper;
+use Thayron\CjDropshipping\Http\Sleeper;
 use Thayron\LunarCjDropshipping\Support\Throttle;
 
 /**
- * Shipping quotes per variant. Variants with the same weight share one CJ call (10 quota points each).
+ * Shipping quotes per variant. Equal weights do not establish equal logistics or availability.
  */
 final class FreightQuoter
 {
     public function __construct(
         private readonly CjClient $cj,
         private readonly Throttle $throttle,
+        private readonly Sleeper $sleeper = new NativeSleeper,
     ) {}
 
     /**
@@ -26,34 +30,36 @@ final class FreightQuoter
      */
     public function quote(string $productId, string $from, string $to, array $weightsByVid): array
     {
-        $key = 'lunar-cjdropshipping.freight.'.md5((string) json_encode([$productId, strtoupper($from), strtoupper($to), $weightsByVid]));
-
-        /** @var array<array-key, array<string, FreightOption>> */
-        return Cache::remember($key, (int) config('lunar-cjdropshipping.freight.cache_ttl', 21600), function () use ($from, $to, $weightsByVid): array {
-            /** @var array<string, list<string>> $groups */
-            $groups = [];
-
-            foreach ($weightsByVid as $vid => $weight) {
-                $groups[(string) ($weight ?? '')][] = (string) $vid;
-            }
-
-            $quote = [];
-
-            foreach ($groups as $vids) {
+        $quote = [];
+        foreach ($weightsByVid as $vid => $weight) {
+            $vid = (string) $vid;
+            // Separate namespace avoids reusing results formerly copied between equal-weight variants.
+            $key = 'lunar-cjdropshipping.freight.variant.v1.'.md5((string) json_encode([
+                $productId, strtoupper($from), strtoupper($to), $vid, $weight,
+            ]));
+            $quote[$vid] = Cache::remember($key, (int) config('lunar-cjdropshipping.freight.cache_ttl', 21600), function () use ($from, $to, $vid): array {
                 $this->throttle->wait();
                 $byName = [];
 
-                foreach ($this->cj->logistics()->freightCalculate(FreightQuery::make($from, $to)->product($vids[0])) as $option) {
+                $query = FreightQuery::make($from, $to)->product($vid);
+                try {
+                    $options = $this->cj->logistics()->freightCalculate($query);
+                } catch (RateLimitException) {
+                    // This POST only calculates freight. Never extend this retry to order/payment writes.
+                    $this->sleeper->sleep(2000);
+                    $this->throttle->wait();
+                    $options = $this->cj->logistics()->freightCalculate($query);
+                }
+
+                foreach ($options as $option) {
                     $byName[$option->name] = $option;
                 }
 
-                foreach ($vids as $vid) {
-                    $quote[$vid] = $byName;
-                }
-            }
+                return $byName;
+            });
+        }
 
-            return $quote;
-        });
+        return $quote;
     }
 
     /**

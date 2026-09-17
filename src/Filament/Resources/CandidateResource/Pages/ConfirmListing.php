@@ -6,6 +6,7 @@ namespace Thayron\LunarCjDropshipping\Filament\Resources\CandidateResource\Pages
 
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
@@ -13,6 +14,8 @@ use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
+use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Locked;
 use Lunar\Models\Brand;
 use Lunar\Models\Channel;
 use Lunar\Models\Collection;
@@ -24,6 +27,7 @@ use Thayron\CjDropshipping\Data\FreightOption;
 use Thayron\CjDropshipping\Data\ProductInventory;
 use Thayron\CjDropshipping\Exceptions\NotFoundException;
 use Thayron\CjDropshipping\Exceptions\QuotaExceededException;
+use Thayron\CjDropshipping\Exceptions\RateLimitException;
 use Thayron\LunarCjDropshipping\Actions\ConfirmListing as ConfirmListingAction;
 use Thayron\LunarCjDropshipping\Catalog\VariantWriter;
 use Thayron\LunarCjDropshipping\Enums\CandidateStatus;
@@ -71,6 +75,11 @@ class ConfirmListing extends Page implements HasForms
 
     public ?string $loadError = null;
 
+    public ?string $shippingQuoteNotice = null;
+
+    #[Locked]
+    public ?string $draftFingerprint = null;
+
     public function getTitle(): string
     {
         return __('lunar-cjdropshipping::admin.listing.title');
@@ -82,6 +91,7 @@ class ConfirmListing extends Page implements HasForms
 
         $this->record = $this->resolveRecord($record);
         $candidate = $this->candidate();
+        $this->draftFingerprint = $this->fingerprint($candidate);
 
         if (! in_array($candidate->status, [CandidateStatus::Pending, CandidateStatus::Failed], true)) {
             $this->loadError = __('lunar-cjdropshipping::admin.listing.errors.not_confirmable');
@@ -143,6 +153,7 @@ class ConfirmListing extends Page implements HasForms
 
         $this->getForm('form')?->fill($listing !== null ? [
             'name' => $listing->name,
+            'description' => $listing->description ?? '',
             'ship_from_country' => $listing->shipFromCountry,
             'ship_to_country' => $listing->shipToCountry,
             'currency_code' => $listing->currencyCode,
@@ -155,6 +166,7 @@ class ConfirmListing extends Page implements HasForms
             'channel_ids' => $channelIds,
         ] : [
             'name' => $candidate->name,
+            'description' => '',
             'ship_from_country' => array_key_first($this->shipFromOptions),
             'ship_to_country' => null,
             'currency_code' => Currency::getDefault()?->code,
@@ -177,6 +189,9 @@ class ConfirmListing extends Page implements HasForms
             ->columns(3)
             ->schema([
                 TextInput::make('name')->label($label('name'))->required()->maxLength(255)->columnSpanFull(),
+                Textarea::make('description')->label($label('description'))
+                    ->helperText(__('lunar-cjdropshipping::admin.listing.description_help'))
+                    ->maxLength(20000)->rows(5)->columnSpanFull(),
                 Select::make('ship_from_country')->label($label('ship_from'))
                     ->options(fn (): array => $this->shipFromOptions)
                     ->required()->live()->afterStateUpdated(fn () => $this->clearQuote()),
@@ -215,10 +230,13 @@ class ConfirmListing extends Page implements HasForms
 
     public function quoteShipping(FreightQuoter $quoter): void
     {
+        $previousMethod = $this->data['shipping_method'] ?? null;
+        $this->clearQuote();
         $from = (string) ($this->data['ship_from_country'] ?? '');
         $to = (string) ($this->data['ship_to_country'] ?? '');
 
         if ($from === '' || $to === '') {
+            $this->shippingQuoteNotice = __('lunar-cjdropshipping::admin.listing.errors.countries_required');
             Notification::make()->title(__('lunar-cjdropshipping::admin.listing.errors.countries_required'))->danger()->send();
 
             return;
@@ -227,16 +245,25 @@ class ConfirmListing extends Page implements HasForms
         $weights = [];
 
         foreach ($this->variants as $row) {
-            $weights[$row['vid']] = $row['weight'];
+            if ($row['selected']) {
+                $weights[$row['vid']] = $row['weight'];
+            }
         }
 
         try {
             $quote = $quoter->quote($this->candidate()->cj_product_id, $from, $to, $weights);
         } catch (QuotaExceededException) {
+            $this->shippingQuoteNotice = __('lunar-cjdropshipping::admin.listing.quota', ['minutes' => (int) ceil(QuotaDelay::seconds() / 60)]);
             Notification::make()->title(__('lunar-cjdropshipping::admin.listing.quota', ['minutes' => (int) ceil(QuotaDelay::seconds() / 60)]))->danger()->send();
 
             return;
+        } catch (RateLimitException) {
+            $this->shippingQuoteNotice = __('lunar-cjdropshipping::admin.listing.quote_rate_limited');
+            Notification::make()->title($this->shippingQuoteNotice)->warning()->send();
+
+            return;
         } catch (Throwable $exception) {
+            $this->shippingQuoteNotice = __('lunar-cjdropshipping::admin.listing.quote_not_completed');
             Notification::make()->title(__('lunar-cjdropshipping::admin.listing.quote_failed', ['message' => $exception->getMessage()]))->danger()->send();
 
             return;
@@ -251,8 +278,11 @@ class ConfirmListing extends Page implements HasForms
 
         $methods = array_keys($this->methodOptions());
 
-        if (! in_array($this->data['shipping_method'] ?? null, $methods, true)) {
-            $this->data['shipping_method'] = $methods[0] ?? null;
+        $this->data['shipping_method'] = in_array($previousMethod, $methods, true) ? $previousMethod : ($methods[0] ?? null);
+        if ($methods === []) {
+            $this->shippingQuoteNotice = __('lunar-cjdropshipping::admin.listing.no_common_shipping');
+            Notification::make()->title(__('lunar-cjdropshipping::admin.listing.no_common_shipping'))
+                ->warning()->send();
         }
     }
 
@@ -312,6 +342,48 @@ class ConfirmListing extends Page implements HasForms
                 ? bcadd('0', '0', $decimals)
                 : ListingPriceCalculator::roundHalfUp($next, $decimals);
         }
+    }
+
+    public function saveDraft(): void
+    {
+        static::authorizeResourceAccess();
+        $this->validate([
+            'data.name' => ['required', 'string', 'max:255'],
+            'data.description' => ['nullable', 'string', 'max:20000'],
+        ]);
+
+        $saved = DB::transaction(function (): ?Candidate {
+            $candidate = Candidate::query()->whereKey($this->candidate()->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! in_array($candidate->status, [CandidateStatus::Pending, CandidateStatus::Failed], true)) {
+                Notification::make()->title(__('lunar-cjdropshipping::admin.listing.errors.not_confirmable'))->danger()->send();
+
+                return null;
+            }
+
+            if ($this->fingerprint($candidate) !== $this->draftFingerprint) {
+                Notification::make()->title(__('lunar-cjdropshipping::admin.listing.draft_conflict'))->warning()->send();
+
+                return null;
+            }
+
+            $candidate->forceFill(['listing' => $this->buildListing()->toArray()])->save();
+
+            return $candidate->refresh();
+        });
+
+        if ($saved === null) {
+            return;
+        }
+
+        $this->record = $saved;
+        $this->draftFingerprint = $this->fingerprint($saved);
+        Notification::make()->title(__('lunar-cjdropshipping::admin.listing.draft_saved'))->success()->send();
+    }
+
+    private function fingerprint(Candidate $candidate): ?string
+    {
+        return $candidate->listing === null ? null : hash('sha256', json_encode($candidate->listing, JSON_THROW_ON_ERROR));
     }
 
     public function listNow(ConfirmListingAction $confirm): void
@@ -457,6 +529,7 @@ class ConfirmListing extends Page implements HasForms
 
     private function clearQuote(): void
     {
+        $this->shippingQuoteNotice = null;
         foreach (array_keys($this->variants) as $index) {
             $this->variants[$index]['methods'] = [];
         }
@@ -581,6 +654,7 @@ class ConfirmListing extends Page implements HasForms
 
         return new Listing(
             name: trim((string) ($this->data['name'] ?? '')),
+            description: trim((string) ($this->data['description'] ?? '')),
             shipFromCountry: strtoupper((string) ($this->data['ship_from_country'] ?? '')),
             shipToCountry: strtoupper((string) ($this->data['ship_to_country'] ?? '')),
             currencyCode: strtoupper((string) ($this->data['currency_code'] ?? '')),

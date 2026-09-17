@@ -27,6 +27,7 @@ use Thayron\LunarCjDropshipping\Listing\ListingVariant;
 use Thayron\LunarCjDropshipping\Mapping\VariantOptionParser;
 use Thayron\LunarCjDropshipping\Models\Candidate;
 use Thayron\LunarCjDropshipping\Models\ProductLink;
+use Thayron\LunarCjDropshipping\Support\ListingMarkets;
 use Thayron\LunarCjDropshipping\Support\Throttle;
 
 final class ImportProduct
@@ -37,10 +38,16 @@ final class ImportProduct
         private readonly VariantOptionParser $parser,
         private readonly OptionResolver $options,
         private readonly VariantWriter $variants,
+        private readonly ListingMarkets $markets,
     ) {}
 
     public function handle(Candidate $candidate): ImportResult
     {
+        $listing = is_array($candidate->listing) ? Listing::fromArray($candidate->listing) : null;
+        if ($listing !== null) {
+            $this->markets->validate($listing);
+        }
+
         $existing = ProductLink::query()->where('cj_product_id', $candidate->cj_product_id)->first();
 
         if ($existing !== null && ! $existing->product()->exists()) {
@@ -65,7 +72,6 @@ final class ImportProduct
         $this->throttle->wait();
         $inventory = $this->cj->products()->inventoryByProduct($cjProduct->id);
 
-        $listing = is_array($candidate->listing) ? Listing::fromArray($candidate->listing) : null;
         $link = DB::transaction(fn (): ProductLink => $this->createProduct($candidate, $listing, $cjProduct, $inventory));
 
         $candidate->forceFill(['status' => CandidateStatus::Imported, 'lunar_product_id' => $link->lunar_product_id, 'error' => null])->save();
@@ -77,6 +83,10 @@ final class ImportProduct
 
     private function createProduct(Candidate $candidate, ?Listing $listing, CjProduct $cjProduct, ProductInventory $inventory): ProductLink
     {
+        if ($listing !== null) {
+            $this->markets->validate($listing);
+        }
+
         $settings = $this->settings($candidate, $listing, $cjProduct);
 
         /** @var array<string, ListingVariant> $selected */
@@ -104,7 +114,9 @@ final class ImportProduct
             'status' => 'draft',
             'attribute_data' => collect([
                 'name' => $this->translatedText($settings['name']),
-                'description' => $this->translatedText($cjProduct->description ?? ''),
+                'description' => $this->translatedText($listing?->description !== null
+                    ? nl2br(e($listing->description))
+                    : ($cjProduct->description ?? '')),
             ]),
         ]);
 

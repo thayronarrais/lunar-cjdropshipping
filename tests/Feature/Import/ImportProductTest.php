@@ -107,6 +107,39 @@ final class ImportProductTest extends TestCase
         $this->assertSame(20, (int) ProductVariant::query()->where('sku', 'CJ-CASE-NVY-M')->value('stock'));
     }
 
+    public function test_import_uses_reviewed_plain_text_and_escapes_html_instead_of_copying_supplier_claims(): void
+    {
+        $this->createLunarBaseline();
+        $candidate = $this->listedCandidate([new ListingVariant('v-1', true, '10.00', '5.43', '24.99')]);
+        $candidate->forceFill(['listing' => [...$candidate->listing, 'description' => "Reviewed & measured.\n<script>alert('claim')</script>"]])->save();
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+
+        app(ImportProduct::class)->handle($candidate);
+
+        $product = Product::query()->sole();
+        $description = $product->translateAttribute('description', 'en');
+        $this->assertStringContainsString('Reviewed &amp; measured.<br', $description);
+        $this->assertStringContainsString('&lt;script&gt;', $description);
+        $this->assertStringNotContainsString('<script>', $description);
+        $this->assertStringNotContainsString('Strong magnets', $description);
+        $this->assertSame($description, $product->translateAttribute('description', 'fr'));
+        $this->assertSame('draft', $product->status);
+    }
+
+    public function test_explicitly_blank_reviewed_description_does_not_fall_back_to_supplier_copy(): void
+    {
+        $this->createLunarBaseline();
+        $candidate = $this->listedCandidate([new ListingVariant('v-1', true, '10.00', '5.43', '24.99')]);
+        $candidate->forceFill(['listing' => [...$candidate->listing, 'description' => '']])->save();
+        $this->cj->fixture('product-detail')->fixture('stock-by-pid');
+
+        app(ImportProduct::class)->handle($candidate);
+
+        $product = Product::query()->sole();
+        $this->assertSame('', $product->attribute_data['description']->getValue()['en']->getValue());
+        $this->assertNull($product->translateAttribute('description', 'en'));
+    }
+
     public function test_reuses_shared_options_and_values_across_products(): void
     {
         $this->createLunarBaseline();

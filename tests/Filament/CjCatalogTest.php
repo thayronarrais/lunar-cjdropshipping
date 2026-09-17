@@ -37,6 +37,8 @@ final class CjCatalogTest extends FilamentTestCase
         Livewire::test(CjCatalog::class)
             ->assertSee('Magnetic Phone Case')
             ->assertSee('Cable Organizer')
+            ->assertSee('addToList(&#039;p-100&#039;)', false)
+            ->assertDontSee('@js(', false)
             ->call('addToList', 'p-100')
             ->assertNotified(__('lunar-cjdropshipping::admin.catalog.added'))
             ->assertSee(__('lunar-cjdropshipping::admin.catalog.in_list'))

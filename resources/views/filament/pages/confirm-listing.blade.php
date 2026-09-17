@@ -33,6 +33,12 @@
                 </x-filament::button>
             </div>
 
+            @if ($shippingQuoteNotice)
+                <p role="alert" class="rounded-lg p-3 text-sm" style="background-color:rgba(var(--warning-500),0.12);color:rgb(var(--warning-700))">
+                    {{ $shippingQuoteNotice }}
+                </p>
+            @endif
+
             @if (($mismatchSites = $this->currencyMismatchSites()) !== [])
                 <div class="rounded-lg p-3 text-sm" style="background-color:rgba(var(--warning-500),0.12);color:rgb(var(--warning-700))">
                     {{ __('lunar-cjdropshipping::admin.listing.currency_mismatch', ['currency' => $data['currency_code'] ?? '', 'sites' => implode(', ', $mismatchSites)]) }}
@@ -100,6 +106,12 @@
                 <x-filament::input.checkbox wire:model="acceptNegativeMargin" />
                 {{ __('lunar-cjdropshipping::admin.listing.accept_negative_margin') }}
             </label>
+
+            <p class="text-sm text-gray-500 dark:text-gray-400">{{ __('lunar-cjdropshipping::admin.listing.draft_help') }}</p>
+
+            <x-filament::button type="button" color="gray" wire:click="saveDraft" wire:loading.attr="disabled">
+                {{ __('lunar-cjdropshipping::admin.listing.actions.save_draft') }}
+            </x-filament::button>
 
             <x-filament::button type="submit" icon="heroicon-o-check">
                 {{ __('lunar-cjdropshipping::admin.listing.actions.list_now') }}
