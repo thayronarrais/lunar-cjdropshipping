@@ -15,12 +15,15 @@ use Thayron\LunarCjDropshipping\Models\Candidate;
 use Thayron\LunarCjDropshipping\Models\ImportRule;
 use Thayron\LunarCjDropshipping\Tests\FilamentTestCase;
 use Thayron\LunarCjDropshipping\Tests\Support\CreatesLunarBaseline;
+use Thayron\LunarCjDropshipping\Tests\Support\FakeCj;
 
 final class CandidateResourceTest extends FilamentTestCase
 {
     use CreatesLunarBaseline;
 
     private ImportRule $rule;
+
+    private FakeCj $cj;
 
     protected function setUp(): void
     {
@@ -29,6 +32,7 @@ final class CandidateResourceTest extends FilamentTestCase
         Queue::fake();
         $this->createLunarBaseline();
         $this->actingAsStaff();
+        $this->cj = FakeCj::install($this->app);
         $this->rule = ImportRule::create(['name' => 'Rule', 'keyword' => 'case', 'markup_percent' => '100', 'rounding' => PriceRounding::Ends90, 'product_type_id' => $this->productType->id]);
     }
 
@@ -57,6 +61,29 @@ final class CandidateResourceTest extends FilamentTestCase
         Livewire::test(ListCandidates::class)
             ->assertTableActionVisible('confirm', $pending)
             ->assertTableActionHasUrl('confirm', CandidateResource::getUrl('confirm', ['record' => $pending]), $pending);
+    }
+
+    public function test_candidate_name_links_to_the_cj_product_page(): void
+    {
+        $candidate = $this->candidate('p-100', CandidateStatus::Pending);
+
+        Livewire::test(ListCandidates::class)
+            ->loadTable()
+            ->assertSee('https://cjdropshipping.com/product/product-p-100-p-p-100.html');
+    }
+
+    public function test_imports_a_product_from_a_cj_link(): void
+    {
+        $this->cj->fixture('product-detail');
+
+        Livewire::test(ListCandidates::class)
+            ->assertActionExists('addFromLink')
+            ->callAction('addFromLink', data: [
+                'url' => 'https://cjdropshipping.com/product/magnetic-phone-case-p-p-100.html',
+            ])
+            ->assertNotified(__('lunar-cjdropshipping::admin.candidates.actions.added'));
+
+        $this->assertSame('p-100', Candidate::query()->sole()->cj_product_id);
     }
 
     public function test_has_no_direct_import_actions(): void

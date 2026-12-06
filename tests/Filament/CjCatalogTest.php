@@ -37,6 +37,7 @@ final class CjCatalogTest extends FilamentTestCase
         Livewire::test(CjCatalog::class)
             ->assertSee('Magnetic Phone Case')
             ->assertSee('Cable Organizer')
+            ->assertSeeHtml('href="https://cjdropshipping.com/product/magnetic-phone-case-p-p-100.html"')
             ->assertSee('addToList(&#039;p-100&#039;)', false)
             ->assertDontSee('@js(', false)
             ->call('addToList', 'p-100')

@@ -76,9 +76,18 @@ final class ImportProduct
 
         $candidate->forceFill(['status' => CandidateStatus::Imported, 'lunar_product_id' => $link->lunar_product_id, 'error' => null])->save();
 
-        $imageUrls = $cjProduct->images !== [] ? $cjProduct->images : array_filter([$cjProduct->mainImage]);
+        $selectedVariantIds = array_fill_keys($link->variantLinks()->pluck('cj_variant_id')->all(), true);
+        $variantImageUrls = [];
+        foreach ($cjProduct->variants as $variant) {
+            if (isset($selectedVariantIds[$variant->id]) && filled($variant->image)) {
+                $variantImageUrls[$variant->id] = $variant->image;
+            }
+        }
 
-        return new ImportResult($link, $imageUrls);
+        $productImageUrls = $cjProduct->images !== [] ? $cjProduct->images : array_filter([$cjProduct->mainImage]);
+        $imageUrls = array_values(array_unique([...$productImageUrls, ...array_values($variantImageUrls)]));
+
+        return new ImportResult($link, $imageUrls, $variantImageUrls);
     }
 
     private function createProduct(Candidate $candidate, ?Listing $listing, CjProduct $cjProduct, ProductInventory $inventory): ProductLink

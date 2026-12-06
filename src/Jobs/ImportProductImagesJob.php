@@ -31,8 +31,9 @@ final class ImportProductImagesJob implements ShouldBeUnique, ShouldQueue
 
     /**
      * @param  list<string>  $urls
+     * @param  array<string, string>  $variantImageUrls
      */
-    public function __construct(public ProductLink $link, public array $urls)
+    public function __construct(public ProductLink $link, public array $urls, public array $variantImageUrls = [])
     {
         $this->onQueue((string) config('lunar-cjdropshipping.queue'));
     }
@@ -44,7 +45,7 @@ final class ImportProductImagesJob implements ShouldBeUnique, ShouldQueue
 
     public function handle(ImportProductImages $images): void
     {
-        $failures = $images->handle($this->link, $this->urls);
+        $failures = $images->handle($this->link, $this->urls, $this->variantImageUrls);
 
         if ($failures !== []) {
             throw new ImportException(count($failures).' image(s) failed to import for CJ product '.$this->link->cj_product_id.'.');

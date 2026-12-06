@@ -75,6 +75,14 @@ return [
     'candidates' => [
         'label' => 'List item',
         'plural_label' => 'Import list',
+        'fields' => [
+            'url' => 'CJ product URL',
+        ],
+        'errors' => [
+            'invalid_url' => 'Enter a valid CJ product URL.',
+            'already' => 'This product is already in the import list.',
+            'load_failed' => 'Could not load the CJ product: :message',
+        ],
         'source' => [
             'catalog' => 'Catalog',
             'rule' => 'Rule',
@@ -101,6 +109,8 @@ return [
             'shipping_too_high' => 'Shipping too high',
         ],
         'actions' => [
+            'add_from_link' => 'Import by link',
+            'added' => 'Product added to the import list.',
             'confirm' => 'Confirm',
             'ignore' => 'Ignore',
             'reset' => 'Back to pending',

@@ -10,6 +10,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 use Lunar\Admin\Filament\Resources\ProductResource;
 use Lunar\Admin\Support\Resources\BaseResource;
 use Thayron\LunarCjDropshipping\Enums\CandidateSource;
@@ -63,7 +64,13 @@ class CandidateResource extends BaseResource
             ->defaultSort('discovered_at', 'desc')
             ->columns([
                 Tables\Columns\ImageColumn::make('image_url')->label($column('image'))->square()->size(56),
-                Tables\Columns\TextColumn::make('name')->label($column('name'))->searchable()->wrap()->limit(80),
+                Tables\Columns\TextColumn::make('name')
+                    ->label($column('name'))
+                    ->searchable()
+                    ->wrap()
+                    ->limit(80)
+                    ->url(fn (Candidate $record): string => static::cjProductUrl($record))
+                    ->openUrlInNewTab(),
                 Tables\Columns\TextColumn::make('cj_sku')->label($column('cj_sku'))->searchable()->toggleable(),
                 Tables\Columns\TextColumn::make('source')
                     ->label($column('source'))
@@ -143,5 +150,12 @@ class CandidateResource extends BaseResource
             'index' => Pages\ListCandidates::route('/'),
             'confirm' => Pages\ConfirmListing::route('/{record}/confirm'),
         ];
+    }
+
+    public static function cjProductUrl(Candidate $candidate): string
+    {
+        $slug = Str::slug($candidate->name) ?: 'product';
+
+        return "https://cjdropshipping.com/product/{$slug}-p-{$candidate->cj_product_id}.html";
     }
 }

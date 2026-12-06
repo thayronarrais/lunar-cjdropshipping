@@ -75,6 +75,14 @@ return [
     'candidates' => [
         'label' => 'Item da lista',
         'plural_label' => 'Lista de importação',
+        'fields' => [
+            'url' => 'Link do produto na CJ',
+        ],
+        'errors' => [
+            'invalid_url' => 'Informe um link válido de produto da CJ.',
+            'already' => 'Este produto já está na lista de importação.',
+            'load_failed' => 'Não foi possível carregar o produto da CJ: :message',
+        ],
         'source' => [
             'catalog' => 'Catálogo',
             'rule' => 'Regra',
@@ -101,6 +109,8 @@ return [
             'shipping_too_high' => 'Frete alto',
         ],
         'actions' => [
+            'add_from_link' => 'Importar por link',
+            'added' => 'Produto adicionado à lista de importação.',
             'confirm' => 'Confirmar',
             'ignore' => 'Ignorar',
             'reset' => 'Voltar para pendente',

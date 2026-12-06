@@ -15,9 +15,10 @@ final class ImportProductImages
 
     /**
      * @param  array<array-key, string>  $urls
+     * @param  array<string, string>  $variantImageUrls  CJ variant ID to its image URL
      * @return list<string> failures as "url: message"
      */
-    public function handle(ProductLink $link, array $urls): array
+    public function handle(ProductLink $link, array $urls, array $variantImageUrls = [], bool $recordFailures = true): array
     {
         $product = $link->product;
 
@@ -54,7 +55,24 @@ final class ImportProductImages
             }
         }
 
-        $link->forceFill(['sync_error' => $failures === [] ? null : 'Image import failed: '.implode('; ', $failures)])->save();
+        if ($variantImageUrls !== []) {
+            $mediaByUrl = $product->fresh()->getMedia($collection)
+                ->keyBy(fn ($item) => $item->getCustomProperty('cj_source_url'));
+
+            foreach ($link->variantLinks()->with('variant')->get() as $variantLink) {
+                $url = $variantImageUrls[$variantLink->cj_variant_id] ?? null;
+                $variant = $variantLink->variant;
+                $image = $url ? $mediaByUrl->get($url) : null;
+
+                if ($variant && $image && ! $variant->images()->exists()) {
+                    $variant->images()->attach($image->id, ['primary' => true, 'position' => 1]);
+                }
+            }
+        }
+
+        if ($recordFailures) {
+            $link->forceFill(['sync_error' => $failures === [] ? null : 'Image import failed: '.implode('; ', $failures)])->save();
+        }
 
         return $failures;
     }

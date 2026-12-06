@@ -7,12 +7,15 @@ namespace Thayron\LunarCjDropshipping\Tests\Feature\Media;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Lunar\Models\Product;
+use Lunar\Models\ProductVariant;
 use Thayron\LunarCjDropshipping\Actions\ImportProductImages;
 use Thayron\LunarCjDropshipping\Enums\PriceRounding;
 use Thayron\LunarCjDropshipping\Exceptions\ImportException;
 use Thayron\LunarCjDropshipping\Jobs\ImportProductImagesJob;
 use Thayron\LunarCjDropshipping\Models\ProductLink;
+use Thayron\LunarCjDropshipping\Models\VariantLink;
 use Thayron\LunarCjDropshipping\Tests\Support\CreatesLunarBaseline;
+use Thayron\LunarCjDropshipping\Tests\Support\FakeCj;
 use Thayron\LunarCjDropshipping\Tests\TestCase;
 
 final class ImportProductImagesTest extends TestCase
@@ -68,6 +71,67 @@ final class ImportProductImagesTest extends TestCase
         app(ImportProductImages::class)->handle($this->link, $urls);
 
         $this->assertCount(1, $this->link->product->fresh()->getMedia('images'));
+        Http::assertSentCount(1);
+    }
+
+    public function test_links_variant_photos_and_preserves_existing_variant_images(): void
+    {
+        Http::fake(['cf.cjdropshipping.com/*' => Http::response(base64_decode(self::PNG), 200, ['Content-Type' => 'image/png'])]);
+        $product = $this->link->product;
+        $first = ProductVariant::factory()->create(['product_id' => $product->id, 'tax_class_id' => $this->taxClass->id]);
+        $second = ProductVariant::factory()->create(['product_id' => $product->id, 'tax_class_id' => $this->taxClass->id]);
+        foreach (['v-1' => $first, 'v-2' => $second] as $cjId => $variant) {
+            VariantLink::create([
+                'cj_variant_id' => $cjId,
+                'cj_product_link_id' => $this->link->id,
+                'lunar_variant_id' => $variant->id,
+                'stock' => 1,
+            ]);
+        }
+
+        $urls = [
+            'v-1' => 'https://cf.cjdropshipping.com/first.png',
+            'v-2' => 'https://cf.cjdropshipping.com/second.png',
+        ];
+        app(ImportProductImages::class)->handle($this->link, array_values($urls), $urls);
+        $this->assertSame($urls['v-1'], $first->fresh()->images->first()?->getCustomProperty('cj_source_url'));
+        $this->assertSame($urls['v-2'], $second->fresh()->images->first()?->getCustomProperty('cj_source_url'));
+
+        app(ImportProductImages::class)->handle($this->link, array_values($urls), $urls);
+        $this->assertCount(1, $first->fresh()->images);
+        $this->assertCount(1, $second->fresh()->images);
+        Http::assertSentCount(2);
+
+        app(ImportProductImages::class)->handle($this->link, ['https://cf.cjdropshipping.com/replacement.png'], [
+            'v-1' => 'https://cf.cjdropshipping.com/replacement.png',
+        ]);
+        $this->assertSame($urls['v-1'], $first->fresh()->images->first()?->getCustomProperty('cj_source_url'));
+    }
+
+    public function test_backfill_command_links_an_already_imported_photo(): void
+    {
+        Http::fake(['cf.cjdropshipping.com/*' => Http::response(base64_decode(self::PNG), 200, ['Content-Type' => 'image/png'])]);
+        $variant = ProductVariant::factory()->create([
+            'product_id' => $this->link->lunar_product_id,
+            'tax_class_id' => $this->taxClass->id,
+        ]);
+        VariantLink::create([
+            'cj_variant_id' => 'v-1',
+            'cj_product_link_id' => $this->link->id,
+            'lunar_variant_id' => $variant->id,
+            'stock' => 1,
+        ]);
+        $url = 'https://cf.cjdropshipping.com/case-1.jpg';
+        app(ImportProductImages::class)->handle($this->link, [$url]);
+        $this->assertCount(0, $variant->fresh()->images);
+
+        FakeCj::install($this->app)->fixtureWith('product-detail', [
+            'variants' => [['variantImage' => $url]],
+        ]);
+        $this->artisan('cj:backfill-variant-images', ['--product' => 'p-100'])
+            ->assertExitCode(0);
+
+        $this->assertSame($url, $variant->fresh()->images->first()?->getCustomProperty('cj_source_url'));
         Http::assertSentCount(1);
     }
 

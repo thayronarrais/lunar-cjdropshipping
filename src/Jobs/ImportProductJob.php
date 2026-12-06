@@ -95,7 +95,7 @@ final class ImportProductJob implements ShouldBeUnique, ShouldQueue
         }
 
         if ($result->imageUrls !== []) {
-            ImportProductImagesJob::dispatch($result->link, $result->imageUrls);
+            ImportProductImagesJob::dispatch($result->link, $result->imageUrls, $result->variantImageUrls);
         }
 
         try {

@@ -37,6 +37,7 @@ final class LunarCjDropshippingServiceProvider extends ServiceProvider
 
             $this->commands([
                 Console\AddToMyProductsCommand::class,
+                Console\BackfillVariantImagesCommand::class,
                 Console\DiscoverCommand::class,
                 Console\SyncCommand::class,
                 Console\WebhooksSetupCommand::class,

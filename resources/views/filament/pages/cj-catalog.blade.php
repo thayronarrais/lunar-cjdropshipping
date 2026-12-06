@@ -23,9 +23,9 @@
                         <img src="{{ $product->image }}" alt="" loading="lazy" style="aspect-ratio:1/1;width:100%;object-fit:cover;border-radius:0.5rem">
                     @endif
 
-                    <p class="mt-2 text-sm font-medium text-gray-950 dark:text-white" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden" title="{{ $product->name }}">
+                    <a href="{{ $this->cjProductUrl($product) }}" target="_blank" rel="noopener noreferrer" class="mt-2 text-sm font-medium text-gray-950 hover:text-primary-600 hover:underline dark:text-white dark:hover:text-primary-400" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden" title="{{ $product->name }}">
                         {{ $product->name ?? $product->sku ?? $product->id }}
-                    </p>
+                    </a>
 
                     <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                         US$ {{ $product->sellPrice ?? '—' }}

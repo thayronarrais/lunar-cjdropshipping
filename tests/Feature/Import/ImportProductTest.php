@@ -96,6 +96,29 @@ final class ImportProductTest extends TestCase
         $this->assertSame($product->id, $candidate->lunar_product_id);
     }
 
+    public function test_includes_selected_variant_images_for_the_image_import_job(): void
+    {
+        $this->createLunarBaseline();
+        $this->cj->fixtureWith('product-detail', [
+            'variants' => [
+                ['variantImage' => 'https://cf.cjdropshipping.com/case-2.jpg'],
+                ['variantImage' => 'https://cf.cjdropshipping.com/navy.jpg'],
+            ],
+        ])->fixture('stock-by-pid');
+
+        $result = app(ImportProduct::class)->handle($this->candidate());
+
+        $this->assertSame([
+            'https://cf.cjdropshipping.com/case-1.jpg',
+            'https://cf.cjdropshipping.com/case-2.jpg',
+            'https://cf.cjdropshipping.com/navy.jpg',
+        ], $result->imageUrls);
+        $this->assertSame([
+            'v-1' => 'https://cf.cjdropshipping.com/case-2.jpg',
+            'v-2' => 'https://cf.cjdropshipping.com/navy.jpg',
+        ], $result->variantImageUrls);
+    }
+
     public function test_uses_total_stock_when_the_rule_has_no_country(): void
     {
         $this->createLunarBaseline();

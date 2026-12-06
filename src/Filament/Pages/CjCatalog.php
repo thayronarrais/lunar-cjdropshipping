@@ -10,6 +10,7 @@ use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
+use Illuminate\Support\Str;
 use Lunar\Admin\Support\Pages\BasePage;
 use Thayron\CjDropshipping\Data\ProductSummary;
 use Thayron\LunarCjDropshipping\Actions\AddCandidateFromCatalog;
@@ -107,6 +108,16 @@ class CjCatalog extends BasePage implements HasForms
         }
 
         Notification::make()->title(__('lunar-cjdropshipping::admin.catalog.added'))->success()->send();
+    }
+
+    /**
+     * Public CJ product page; CJ resolves it by the PID, the slug is cosmetic.
+     */
+    public function cjProductUrl(ProductSummary $product): string
+    {
+        $slug = Str::slug($product->name ?? '') ?: 'product';
+
+        return "https://cjdropshipping.com/product/{$slug}-p-{$product->id}.html";
     }
 
     /**
